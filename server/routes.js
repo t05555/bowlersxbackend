@@ -427,6 +427,20 @@ export function registerRoutes(app) {
       })));
     } catch (error) { next(error); }
   });
+  app.delete('/api/admin/orders/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Order not found' });
+      const order = await Order.findById(req.params.id).select('_id').lean();
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+      const conversation = await Conversation.findOne({ orderId: order._id }).select('_id').lean();
+      if (conversation) {
+        await Message.deleteMany({ conversationId: conversation._id });
+        await Conversation.deleteOne({ _id: conversation._id });
+      }
+      await Order.deleteOne({ _id: order._id });
+      res.status(204).end();
+    } catch (error) { next(error); }
+  });
   app.get('/api/admin/orders/:id/messages', async (req, res, next) => {
     try {
       if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Order not found' });
@@ -471,6 +485,7 @@ export function registerRoutes(app) {
   app.put('/api/admin/homepage', upload.any(), async (req, res, next) => {
     try {
       const sections = typeof req.body.sections === 'string' ? JSON.parse(req.body.sections) : req.body.sections;
+      const existingHomepage = await Homepage.findOne({ key: 'main' }).lean();
       for (const file of req.files || []) {
         if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured');
         const image = await uploadToR2(file);
@@ -478,6 +493,11 @@ export function registerRoutes(app) {
         if (section) { section.imageUrl = image.url; section.imageKey = image.key; }
       }
       const homepage = await Homepage.findOneAndUpdate({ key: 'main' }, { key: 'main', sections }, { upsert: true, new: true, runValidators: true });
+      const retainedImageKeys = new Set(sections.map((section) => section.imageKey).filter(Boolean));
+      const removedImageKeys = new Set((existingHomepage?.sections || [])
+        .map((section) => section.imageKey)
+        .filter((key) => key && !retainedImageKeys.has(key)));
+      for (const key of removedImageKeys) await deleteFromR2(key);
       res.json(homepage);
     } catch (error) { next(error); }
   });
