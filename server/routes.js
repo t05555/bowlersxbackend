@@ -90,6 +90,20 @@ function normalizeBody(body = {}) {
   return data;
 }
 
+async function createProductWithUniqueSlug(data) {
+  const baseSlug = slugify(data.slug || data.name) || 'product';
+  for (let suffix = 1; suffix <= 100; suffix += 1) {
+    const slug = suffix === 1 ? baseSlug : `${baseSlug}-${suffix}`;
+    try {
+      return await Product.create({ ...data, slug });
+    } catch (error) {
+      if (error.code === 11000 && error.keyPattern?.slug) continue;
+      throw error;
+    }
+  }
+  throw new Error('Unable to generate a unique product slug');
+}
+
 async function resolveNames(data) {
   if (data.brand) {
     const brand = mongoose.isValidObjectId(data.brand)
@@ -284,7 +298,6 @@ export function registerRoutes(app) {
       const validated = schema.safeParse(normalizeBody(req.body));
       if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid product data' });
       const data = { ...normalizeBody(req.body), ...validated.data };
-      data.slug = data.slug || slugify(data.name);
       await resolveNames(data);
       if (!data.stock) data.stock = 0;
       data.availability = data.stock === 0 ? 'out_of_stock' : data.availability || 'in_stock';
@@ -298,7 +311,7 @@ export function registerRoutes(app) {
       }
       data.images = uploaded;
       if (uploaded[0]) { data.imageUrl = uploaded[0].url; data.imageKey = uploaded[0].key; }
-      const product = await Product.create(data);
+      const product = await createProductWithUniqueSlug(data);
       res.status(201).json(product);
     } catch (error) { next(error); }
   });
