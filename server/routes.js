@@ -7,6 +7,7 @@ import Customer from './models/Customer.js';
 import Homepage from './models/Homepage.js';
 import Product from './models/Product.js';
 import Order from './models/Order.js';
+import Review from './models/Review.js';
 import SiteSettings from './models/SiteSettings.js';
 import Visit from './models/Visit.js';
 import { requireAdmin } from './auth.js';
@@ -35,6 +36,7 @@ import {
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const slugify = (value) => String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const booleans = ['published', 'featured', 'newArrival', 'bestSeller', 'inStock', 'active', 'sale'];
+const defaultAboutText = "BowlersX is a pro shop for bowlers looking for quality equipment and accessories. We offer bowling balls, shoes, bags, and more, with a commitment to 100% factory-first quality - no seconds or blems.\n\nWhether you're getting started or refining your game, our goal is to help you shop with confidence.";
 
 const productUpdateSchema = z.object({
   name: z.string().trim().min(2).optional(),
@@ -52,6 +54,17 @@ const productUpdateSchema = z.object({
   displayOrder: z.coerce.number().optional(),
   newArrivalUntil: z.coerce.date().nullable().optional(),
 });
+
+const reviewFieldsSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  rating: z.coerce.number().int().min(1).max(5),
+  avatar: z.enum(['male', 'female', 'neutral']).default('neutral'),
+  text: z.string().trim().min(3).max(1000),
+});
+const adminReviewSchema = reviewFieldsSchema.extend({
+  status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
+});
+const adminReviewUpdateSchema = adminReviewSchema.partial();
 
 function normalizeBody(body = {}) {
   const data = { ...body };
@@ -99,6 +112,14 @@ async function resolveNames(data) {
 }
 
 export function registerRoutes(app) {
+  const reviewSubmissionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Too many review submissions. Please try again later.' },
+  });
+
   app.post('/api/auth/login', (req, res) => {
     const { username, password } = req.body;
     if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD || !process.env.JWT_SECRET) {
@@ -149,8 +170,8 @@ export function registerRoutes(app) {
   });
   app.get('/api/public/settings', async (_req, res, next) => {
     try {
-      const settings = await SiteSettings.findOne({ key: 'main' }).select('phone email address').lean();
-      res.json({ phone: settings?.phone || '', email: settings?.email || '', address: settings?.address || '' });
+      const settings = await SiteSettings.findOne({ key: 'main' }).select('phone email address aboutText').lean();
+      res.json({ phone: settings?.phone || '', email: settings?.email || '', address: settings?.address || '', aboutText: settings?.aboutText || defaultAboutText });
     } catch (error) { next(error); }
   });
   app.get('/api/categories/public', async (_req, res, next) => {
@@ -164,7 +185,48 @@ export function registerRoutes(app) {
     } catch (error) { next(error); }
   });
 
+  app.get('/api/public/reviews', async (_req, res, next) => {
+    try {
+      res.json(await Review.find({ status: 'approved' }).sort({ createdAt: -1 }).lean());
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/reviews', reviewSubmissionLimiter, async (req, res, next) => {
+    try {
+      const validated = reviewFieldsSchema.safeParse(req.body);
+      if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid review data' });
+      const review = await Review.create({ ...validated.data, source: 'customer', status: 'pending' });
+      res.status(201).json({ message: 'Review submitted for approval', status: review.status });
+    } catch (error) { next(error); }
+  });
+
   app.use('/api/admin', requireAdmin);
+
+  app.get('/api/admin/reviews', async (_req, res, next) => {
+    try {
+      res.json(await Review.find().sort({ createdAt: -1 }).lean());
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/reviews', async (req, res, next) => {
+    try {
+      const validated = adminReviewSchema.safeParse(req.body);
+      if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid review data' });
+      const review = await Review.create({ ...validated.data, source: 'admin' });
+      res.status(201).json(review);
+    } catch (error) { next(error); }
+  });
+
+  app.patch('/api/admin/reviews/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Review not found' });
+      const validated = adminReviewUpdateSchema.safeParse(req.body);
+      if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid review data' });
+      const review = await Review.findByIdAndUpdate(req.params.id, validated.data, { new: true, runValidators: true });
+      if (!review) return res.status(404).json({ error: 'Review not found' });
+      res.json(review);
+    } catch (error) { next(error); }
+  });
 
   app.get('/api/admin/dashboard', async (_req, res, next) => {
     try {
@@ -410,12 +472,12 @@ export function registerRoutes(app) {
   app.get('/api/admin/settings', async (_req, res, next) => {
     try {
       const settings = await SiteSettings.findOne({ key: 'main' }).lean();
-      res.json(settings || {});
+      res.json({ ...(settings || {}), aboutText: settings?.aboutText || defaultAboutText });
     } catch (error) { next(error); }
   });
   app.put('/api/admin/settings', async (req, res, next) => {
     try {
-      const editableFields = ['storeName', 'phone', 'email', 'address', 'currency', 'announcement', 'footerText', 'facebookUrl', 'instagramUrl', 'youtubeUrl'];
+      const editableFields = ['storeName', 'phone', 'email', 'address', 'aboutText', 'currency', 'announcement', 'footerText', 'facebookUrl', 'instagramUrl', 'youtubeUrl'];
       const data = Object.fromEntries(editableFields
         .filter((field) => typeof req.body[field] === 'string')
         .map((field) => [field, req.body[field].trim()]));
