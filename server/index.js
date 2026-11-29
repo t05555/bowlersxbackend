@@ -208,12 +208,6 @@ app.delete('/api/products/:id', requireAdmin, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.use((error, _req, res, _next) => {
-  console.error(error);
-  const status = error.name === 'ValidationError' ? 400 : 500;
-  res.status(status).json({ error: isProduction ? 'Internal server error' : error.message });
-});
-
 const port = Number(process.env.PORT || 3001);
 
 function validateProductionEnvironment() {
@@ -279,6 +273,16 @@ async function start() {
 }
 
 registerRoutes(app);
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  const isMulterError = error.name === 'MulterError';
+  const status = error.name === 'ValidationError' ? 400 : isMulterError ? (error.code === 'LIMIT_FILE_SIZE' ? 413 : 400) : 500;
+  const message = isProduction
+    ? (error.code === 'LIMIT_FILE_SIZE' ? 'Image exceeds the 5 MB upload limit' : 'Internal server error')
+    : error.message;
+  res.status(status).json({ error: message });
+});
 
 start().catch((error) => {
   console.error('API startup failed:', error.message);
