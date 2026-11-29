@@ -62,6 +62,7 @@ const reviewFieldsSchema = z.object({
   text: z.string().trim().min(3).max(1000),
 });
 const adminReviewSchema = reviewFieldsSchema.extend({
+  source: z.enum(['customer', 'admin']).default('admin'),
   status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
 });
 const adminReviewUpdateSchema = adminReviewSchema.partial();
@@ -226,7 +227,7 @@ export function registerRoutes(app) {
     try {
       const validated = adminReviewSchema.safeParse(req.body);
       if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid review data' });
-      const review = await Review.create({ ...validated.data, source: 'admin' });
+      const review = await Review.create(validated.data);
       res.status(201).json(review);
     } catch (error) { next(error); }
   });
@@ -429,11 +430,31 @@ export function registerRoutes(app) {
   app.get('/api/admin/orders', async (_req, res, next) => {
     try {
       const orders = await Order.find().sort({ createdAt: -1 }).lean();
-      res.json(orders.map(({ messages = [], ...order }) => ({
-        ...order,
-        chatMessageCount: messages.length,
-        latestMessage: messages.at(-1) || null,
-      })));
+      res.json(orders.map((record) => {
+        const { messages, ...order } = record;
+        const legacyCustomer = order.customer && typeof order.customer === 'object' ? order.customer : {};
+        const rawAddress = order.shippingAddress || order.shipping || order.deliveryAddress || {};
+        const shippingAddress = typeof rawAddress === 'object' && rawAddress !== null
+          ? rawAddress
+          : { address: String(rawAddress) };
+        const items = Array.isArray(order.items) && order.items.length
+          ? order.items
+          : Array.isArray(order.products) ? order.products : [];
+        return {
+          ...order,
+          customer: (typeof order.customer === 'string' && order.customer) || legacyCustomer.name || order.customerName || order.name || [shippingAddress.firstName, shippingAddress.lastName].filter(Boolean).join(' ') || 'Customer',
+          email: order.email || legacyCustomer.email || order.customerEmail || shippingAddress.email || '',
+          phone: order.phone || legacyCustomer.phone || order.customerPhone || shippingAddress.phone || '',
+          shippingAddress,
+          items,
+          total: order.total ?? order.orderTotal ?? order.amount ?? 0,
+          status: order.status || order.orderStatus || 'Processing',
+          paymentMethod: order.paymentMethod || order.paymentType || '',
+          createdAt: order.createdAt || order.orderDate || order.date || null,
+          chatMessageCount: Array.isArray(messages) ? messages.length : 0,
+          latestMessage: Array.isArray(messages) ? messages.at(-1) || null : null,
+        };
+      }));
     } catch (error) { next(error); }
   });
   app.delete('/api/admin/orders/:id', async (req, res, next) => {
