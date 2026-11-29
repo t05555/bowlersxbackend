@@ -242,6 +242,15 @@ export function registerRoutes(app) {
     } catch (error) { next(error); }
   });
 
+  app.delete('/api/admin/reviews/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Review not found' });
+      const review = await Review.findByIdAndDelete(req.params.id);
+      if (!review) return res.status(404).json({ error: 'Review not found' });
+      res.status(204).end();
+    } catch (error) { next(error); }
+  });
+
   app.get('/api/admin/dashboard', async (_req, res, next) => {
     try {
       const [productCount, publishedCount, orderCount, brandCount, categoryCount, lowStockCount, customerCount] = await Promise.all([
