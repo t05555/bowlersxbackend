@@ -185,8 +185,8 @@ export function registerRoutes(app) {
   });
   app.get('/api/public/settings', async (_req, res, next) => {
     try {
-      const settings = await SiteSettings.findOne({ key: 'main' }).select('phone email address aboutText').lean();
-      res.json({ phone: settings?.phone || '', email: settings?.email || '', address: settings?.address || '', aboutText: settings?.aboutText || defaultAboutText });
+      const settings = await SiteSettings.findOne({ key: 'main' }).select('phone whatsappNumber email address aboutText footerText').lean();
+      res.json({ phone: settings?.phone || '', whatsappNumber: settings?.whatsappNumber || '', email: settings?.email || '', address: settings?.address || '', aboutText: settings?.aboutText || defaultAboutText, footerText: settings?.footerText || '' });
     } catch (error) { next(error); }
   });
   app.get('/api/categories/public', async (_req, res, next) => {
@@ -540,7 +540,7 @@ export function registerRoutes(app) {
   });
   app.put('/api/admin/settings', async (req, res, next) => {
     try {
-      const editableFields = ['storeName', 'phone', 'email', 'address', 'aboutText', 'currency', 'announcement', 'footerText', 'facebookUrl', 'instagramUrl', 'youtubeUrl'];
+      const editableFields = ['storeName', 'phone', 'whatsappNumber', 'email', 'address', 'aboutText', 'currency', 'announcement', 'footerText', 'facebookUrl', 'instagramUrl', 'youtubeUrl'];
       const data = Object.fromEntries(editableFields
         .filter((field) => typeof req.body[field] === 'string')
         .map((field) => [field, req.body[field].trim()]));
